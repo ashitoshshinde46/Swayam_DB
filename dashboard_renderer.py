@@ -269,18 +269,18 @@ class DashboardRenderer:
     def _render_single_chart_from_kpi(self, kpi_name: str, kpi_info: Dict[str, Any]):
         """Render a single chart directly from KPI data."""
         try:
-            value_data = kpi_info.get('value', {})
+            # Get the raw result data
+            result = kpi_info.get('result', {})
+            rows = result.get('rows', [])
 
-            if not value_data:
+            if not rows:
                 st.info(f"ℹ️ No data available for KPI '{kpi_name}'")
                 return
 
-            # Handle single value KPIs (like counts, totals)
-            if isinstance(value_data, dict) and len(value_data) == 1:
-                # Single value - create a simple indicator chart
-                key = list(value_data.keys())[0]
-                value = value_data[key]
-
+            # Handle different data formats
+            if len(rows) == 1 and len(rows[0]) == 1:
+                # Single value - create indicator chart
+                value = list(rows[0].values())[0]
                 if isinstance(value, (int, float)):
                     fig = go.Figure(data=[
                         go.Indicator(
@@ -296,15 +296,47 @@ class DashboardRenderer:
                         label=kpi_name.replace("_", " ").title(),
                         value=str(value)
                     )
-            else:
-                # For now, just show the KPI value as a metric
-                st.metric(
-                    label=kpi_name.replace("_", " ").title(),
-                    value=str(value_data)[:50] + "..." if len(str(value_data)) > 50 else str(value_data)
+            elif len(rows) > 1 and len(rows[0]) == 2:
+                # Two-column data (name, value) - create bar chart
+                labels = [row[list(row.keys())[0]] for row in rows]
+                values = [row[list(row.keys())[1]] for row in rows]
+
+                # Truncate long labels
+                labels = [str(label)[:20] + "..." if len(str(label)) > 20 else str(label) for label in labels]
+
+                fig = go.Figure(data=[
+                    go.Bar(
+                        x=labels,
+                        y=values,
+                        marker_color='lightblue'
+                    )
+                ])
+
+                fig.update_layout(
+                    title=kpi_name.replace("_", " ").title(),
+                    xaxis_title="Hospital",
+                    yaxis_title="Value",
+                    showlegend=False
                 )
+
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                # Multi-column or complex data - show as table
+                df = pd.DataFrame(rows)
+                st.subheader(f"📊 {kpi_name.replace('_', ' ').title()}")
+                st.dataframe(df, use_container_width=True)
 
         except Exception as e:
             st.warning(f"⚠️ Failed to create chart for KPI '{kpi_name}': {e}")
+            # Fallback: show raw data
+            try:
+                result = kpi_info.get('result', {})
+                rows = result.get('rows', [])
+                if rows:
+                    df = pd.DataFrame(rows)
+                    st.dataframe(df, use_container_width=True)
+            except:
+                st.error(f"Could not display data for {kpi_name}")
 
     def _render_data_tables(self, kpi_data: Dict[str, Any]):
         """Render data tables for detailed KPI analysis."""

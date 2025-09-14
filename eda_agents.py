@@ -18,7 +18,7 @@ class EDAAgent:
 
         # Configure LLM
         self.llm_config = {
-            "model": "deepseek/deepseek-chat",
+            "model": "deepseek/deepseek-chat-v3.1:free",
             "api_key": api_key,
             "base_url": "https://openrouter.ai/api/v1"
         }
@@ -68,13 +68,14 @@ Return a JSON object with identified KPIs and their SQL queries.""",
             if not kpis:
                 kpis = self._create_domain_aware_kpis(domain_info)
 
-            # Generate actual KPI data
+            # Generate actual KPI data using MCP tool calling
             kpi_data = {}
             for kpi_name, kpi_info in kpis.items():
                 try:
-                    result = self._execute_kpi_query(kpi_info['query'])
+                    # Use MCP tool calling for query execution
+                    result = self._execute_kpi_query_via_mcp(kpi_info['query'])
                     kpi_data[kpi_name] = {
-                        'value': result.get('rows', [{}])[0] if result.get('rows') else {},
+                        'result': result,  # Store full result for chart rendering
                         'query': kpi_info['query'],
                         'description': kpi_info['description'],
                         'category': kpi_info['category']
@@ -387,7 +388,7 @@ Respond with specific actions to take.""",
         """Create healthcare-specific KPIs based on actual database schema."""
         kpis = {}
 
-        # Use actual table names from the database
+        # Use actual table names from the database - create chartable KPIs
         if 'Hospitals' in tables:
             kpis['total_hospitals'] = {
                 'description': 'Total number of hospitals in the chain',
@@ -395,63 +396,96 @@ Respond with specific actions to take.""",
                 'category': 'Hospital Metrics'
             }
 
-            # Hospital beds
+            # Hospital beds by hospital (chartable)
             if 'number_of_beds' in columns.get('Hospitals', []):
-                kpis['total_beds'] = {
-                    'description': 'Total number of beds across all hospitals',
-                    'query': 'SELECT SUM(number_of_beds) as total_beds FROM Hospitals',
+                kpis['beds_by_hospital'] = {
+                    'description': 'Number of beds by hospital',
+                    'query': 'SELECT hospital_name, number_of_beds FROM Hospitals ORDER BY number_of_beds DESC',
                     'category': 'Capacity Metrics'
                 }
 
-        # Financial metrics from Financial_Statements
+        # Financial metrics from Financial_Statements - make them chartable
         if 'Financial_Statements' in tables:
             if 'total_revenue' in columns.get('Financial_Statements', []):
-                kpis['total_revenue_all_hospitals'] = {
-                    'description': 'Total revenue across all hospitals',
-                    'query': 'SELECT SUM(total_revenue) as total_revenue FROM Financial_Statements',
+                kpis['revenue_by_hospital'] = {
+                    'description': 'Total revenue by hospital',
+                    'query': '''SELECT h.hospital_name, fs.total_revenue
+                               FROM Hospitals h
+                               JOIN Financial_Statements fs ON h.hospital_id = fs.hospital_id
+                               ORDER BY fs.total_revenue DESC''',
                     'category': 'Financial Metrics'
                 }
 
             if 'net_income' in columns.get('Financial_Statements', []):
-                kpis['total_net_income'] = {
-                    'description': 'Total net income across all hospitals',
-                    'query': 'SELECT SUM(net_income) as total_net_income FROM Financial_Statements',
+                kpis['net_income_by_hospital'] = {
+                    'description': 'Net income by hospital',
+                    'query': '''SELECT h.hospital_name, fs.net_income
+                               FROM Hospitals h
+                               JOIN Financial_Statements fs ON h.hospital_id = fs.hospital_id
+                               ORDER BY fs.net_income DESC''',
                     'category': 'Financial Metrics'
                 }
 
-        # Operational metrics
+        # Operational metrics - make them chartable
         if 'Operational_Performance' in tables:
             if 'occupancy_rate' in columns.get('Operational_Performance', []):
-                kpis['avg_occupancy_rate'] = {
-                    'description': 'Average occupancy rate across all hospitals',
-                    'query': 'SELECT AVG(occupancy_rate) as avg_occupancy_rate FROM Operational_Performance',
+                kpis['occupancy_by_hospital'] = {
+                    'description': 'Occupancy rate by hospital',
+                    'query': '''SELECT h.hospital_name, op.occupancy_rate
+                               FROM Hospitals h
+                               JOIN Operational_Performance op ON h.hospital_id = op.hospital_id
+                               ORDER BY op.occupancy_rate DESC''',
                     'category': 'Operational Metrics'
                 }
 
             if 'average_length_of_stay_days' in columns.get('Operational_Performance', []):
-                kpis['avg_length_of_stay'] = {
-                    'description': 'Average length of stay across all hospitals',
-                    'query': 'SELECT AVG(average_length_of_stay_days) as avg_length_of_stay FROM Operational_Performance',
+                kpis['length_of_stay_by_hospital'] = {
+                    'description': 'Average length of stay by hospital',
+                    'query': '''SELECT h.hospital_name, op.average_length_of_stay_days
+                               FROM Hospitals h
+                               JOIN Operational_Performance op ON h.hospital_id = op.hospital_id
+                               ORDER BY op.average_length_of_stay_days DESC''',
                     'category': 'Operational Metrics'
                 }
 
-        # Revenue cycle metrics
+        # Revenue cycle metrics - make them chartable
         if 'Revenue_Cycle_Metrics' in tables:
             if 'collection_efficiency' in columns.get('Revenue_Cycle_Metrics', []):
-                kpis['avg_collection_efficiency'] = {
-                    'description': 'Average collection efficiency across all hospitals',
-                    'query': 'SELECT AVG(collection_efficiency) as avg_collection_efficiency FROM Revenue_Cycle_Metrics',
+                kpis['collection_efficiency_by_hospital'] = {
+                    'description': 'Collection efficiency by hospital',
+                    'query': '''SELECT h.hospital_name, rcm.collection_efficiency
+                               FROM Hospitals h
+                               JOIN Revenue_Cycle_Metrics rcm ON h.hospital_id = rcm.hospital_id
+                               ORDER BY rcm.collection_efficiency DESC''',
                     'category': 'Revenue Cycle Metrics'
                 }
 
-        # Cost management metrics
+        # Cost management metrics - make them chartable
         if 'Cost_Management' in tables:
             if 'total_expenses_per_bed' in columns.get('Cost_Management', []):
-                kpis['avg_cost_per_bed'] = {
-                    'description': 'Average cost per bed across all hospitals',
-                    'query': 'SELECT AVG(total_expenses_per_bed) as avg_cost_per_bed FROM Cost_Management',
+                kpis['cost_per_bed_by_hospital'] = {
+                    'description': 'Cost per bed by hospital',
+                    'query': '''SELECT h.hospital_name, cm.total_expenses_per_bed
+                               FROM Hospitals h
+                               JOIN Cost_Management cm ON h.hospital_id = cm.hospital_id
+                               ORDER BY cm.total_expenses_per_bed DESC''',
                     'category': 'Cost Management'
                 }
+
+        # Add some summary KPIs that return single values for indicator charts
+        if 'Hospitals' in tables:
+            kpis['total_hospital_count'] = {
+                'description': 'Total number of hospitals',
+                'query': 'SELECT COUNT(*) as value FROM Hospitals',
+                'category': 'Summary Metrics'
+            }
+
+        if 'Financial_Statements' in tables:
+            kpis['total_chain_revenue'] = {
+                'description': 'Total revenue across all hospitals',
+                'query': 'SELECT SUM(total_revenue) as value FROM Financial_Statements',
+                'category': 'Summary Metrics'
+            }
 
         return kpis
 
@@ -570,6 +604,76 @@ Respond with specific actions to take.""",
                 }
 
         return kpis
+
+    def _execute_kpi_query_via_mcp(self, query: str) -> Dict[str, Any]:
+        """Execute a KPI query using MCP tool calling."""
+        try:
+            # Try to call MCP server tool
+            import subprocess
+            import json
+            import os
+
+            # Prepare the tool call as JSON-RPC
+            tool_call = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "execute_sql_query",
+                    "arguments": {
+                        "query": query
+                    }
+                }
+            }
+
+            # For now, simulate MCP server call by running the server directly
+            # In production, this would connect to a running MCP server
+            try:
+                # Set environment variables for the subprocess
+                env = os.environ.copy()
+                env["OPENROUTER_API_KEY"] = self.api_key
+                env["SQLITE_DB_PATH"] = self.db_path
+
+                # Run MCP server as subprocess and send tool call
+                cmd = ["python3", "server.py"]
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    cwd=os.path.dirname(os.path.abspath(__file__))
+                )
+
+                # Send the tool call
+                process.stdin.write(json.dumps(tool_call) + "\n")
+                process.stdin.close()
+
+                # Read response
+                output, error = process.communicate(timeout=30)
+
+                if process.returncode == 0 and output:
+                    try:
+                        # Parse JSON-RPC response
+                        response = json.loads(output.strip())
+                        if "result" in response:
+                            return response["result"]
+                    except:
+                        pass
+
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                pass
+
+            # Fallback to direct execution if MCP server call fails
+            return self._execute_kpi_query(query)
+
+        except Exception as e:
+            return {
+                'success': False,
+                'error': f'MCP execution failed: {e}',
+                'query': query
+            }
 
     def _execute_kpi_query(self, query: str) -> Dict[str, Any]:
         """Execute a KPI query and return results."""

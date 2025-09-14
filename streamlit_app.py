@@ -220,19 +220,11 @@ def render_query_interface():
                 sql_query = st.session_state.nl_converter.process_query(query.strip())
                 st.session_state.generated_sql = sql_query
 
-                # Step 2: Execute the query
-                with st.spinner("⚡ Executing SQL query..."):
+                # Step 2: Execute the query using MCP tool calling
+                with st.spinner("⚡ Executing SQL query via MCP..."):
                     try:
-                        # Debug: Check if sql_executor exists
-                        if st.session_state.sql_executor is None:
-                            st.error("❌ Database executor not initialized!")
-                            st.error("Please reload the database.")
-                            return
-
-                        if sql_query.upper().strip().startswith(('SELECT', 'PRAGMA')):
-                            result = st.session_state.sql_executor.execute_query(sql_query)
-                        else:
-                            result = st.session_state.sql_executor.execute_update(sql_query)
+                        # Use MCP tool calling for query execution
+                        result = st.session_state.nl_converter.execute_query_via_mcp(sql_query)
 
                         # Debug: Check if result is None
                         if result is None:

@@ -7,6 +7,8 @@ import json
 import re
 from typing import Dict, List, Any
 import sqlite3
+import subprocess
+import sys
 
 class AdvancedEDAAgent:
     def __init__(self, schema_text: str, db_path: str, api_key: str):
@@ -16,10 +18,83 @@ class AdvancedEDAAgent:
 
         # Configure LLM
         self.llm_config = {
-            "model": "deepseek/deepseek-chat",
+            "model": "deepseek/deepseek-chat-v3.1:free",
             "api_key": api_key,
             "base_url": "https://openrouter.ai/api/v1"
         }
+
+        # MCP server path for tool calling
+        self.mcp_server_path = "server.py"
+
+    def execute_query_via_mcp(self, query: str) -> Dict[str, Any]:
+        """Execute a query using MCP server tool calling."""
+        try:
+            # Try to call MCP server tool
+            import subprocess
+            import json
+            import os
+
+            # Prepare the tool call as JSON-RPC
+            tool_call = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "execute_sql_query",
+                    "arguments": {
+                        "query": query
+                    }
+                }
+            }
+
+            # For now, simulate MCP server call by running the server directly
+            # In production, this would connect to a running MCP server
+            try:
+                # Set environment variables for the subprocess
+                env = os.environ.copy()
+                env["OPENROUTER_API_KEY"] = self.api_key
+                env["SQLITE_DB_PATH"] = self.db_path
+
+                # Run MCP server as subprocess and send tool call
+                cmd = ["python3", self.mcp_server_path]
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    cwd=os.path.dirname(self.mcp_server_path) if os.path.dirname(self.mcp_server_path) else None
+                )
+
+                # Send the tool call
+                process.stdin.write(json.dumps(tool_call) + "\n")
+                process.stdin.close()
+
+                # Read response
+                output, error = process.communicate(timeout=30)
+
+                if process.returncode == 0 and output:
+                    try:
+                        # Parse JSON-RPC response
+                        response = json.loads(output.strip())
+                        if "result" in response:
+                            return response["result"]
+                    except:
+                        pass
+
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                pass
+
+            # Fallback to direct execution if MCP server call fails
+            return self._execute_kpi_query(query)
+
+        except Exception as e:
+            return {
+                'success': False,
+                'error': f'MCP execution failed: {e}',
+                'query': query
+            }
 
     def run_advanced_eda_analysis(self) -> Dict[str, Any]:
         """Run advanced EDA analysis using multi-agent group chat."""
@@ -108,7 +183,7 @@ Be specific about the domain and provide actionable insights.""",
         """Create KPI generator agent."""
         return ConversableAgent(
             name="kpi_generator",
-            system_message=f"""You are a KPI generation expert who creates relevant performance indicators.
+            system_message=f"""You are a KPI generation expert who creates relevant performance indicators that can be charted.
 
 Database Schema:
 {self.schema_text}
@@ -116,15 +191,24 @@ Database Schema:
 Your role:
 1. Based on domain analysis, create 8-12 relevant KPIs
 2. Each KPI must include: name, description, SQL query, category
-3. Ensure SQL queries use correct table/column names from schema
-4. Focus on actionable metrics that provide business value
-5. Include mix of count, sum, average, and percentage metrics
+3. CRITICAL: Create queries that return MULTIPLE ROWS for chartable data
+4. Use JOINs to combine hospital names with metrics for meaningful charts
+5. Focus on comparative metrics (by hospital, by time, by category)
+6. Ensure SQL queries use correct table/column names from schema
+
+Examples of GOOD chartable KPIs:
+- Revenue by hospital: SELECT h.hospital_name, fs.total_revenue FROM Hospitals h JOIN Financial_Statements fs ON h.hospital_id = fs.hospital_id ORDER BY fs.total_revenue DESC
+- Occupancy by hospital: SELECT h.hospital_name, op.occupancy_rate FROM Hospitals h JOIN Operational_Performance op ON h.hospital_id = op.hospital_id ORDER BY op.occupancy_rate DESC
+
+Examples of BAD single-value KPIs:
+- Total revenue: SELECT SUM(total_revenue) FROM Financial_Statements (returns 1 row)
+- Average occupancy: SELECT AVG(occupancy_rate) FROM Operational_Performance (returns 1 row)
 
 Format KPIs as JSON with this structure:
 {{
     "kpi_name": {{
         "description": "What this KPI measures",
-        "query": "SELECT ... FROM ...",
+        "query": "SELECT hospital_name, metric_value FROM table1 JOIN table2 ORDER BY metric_value DESC",
         "category": "Financial/Operational/Quality/etc"
     }}
 }}""",
@@ -251,15 +335,16 @@ Create a JSON layout specification that includes:
                 except:
                     pass
 
-        # Execute the KPIs to get actual data
+        # Execute the KPIs to get actual data using MCP tool calling
         if results['kpis']:
             executed_kpis = {}
             for kpi_name, kpi_info in results['kpis'].items():
                 if isinstance(kpi_info, dict) and 'query' in kpi_info:
                     try:
-                        result = self._execute_kpi_query(kpi_info['query'])
+                        # Use MCP tool calling for query execution
+                        result = self.execute_query_via_mcp(kpi_info['query'])
                         executed_kpis[kpi_name] = {
-                            'value': result.get('rows', [{}])[0] if result.get('rows') else {},
+                            'result': result,  # Store full result for chart rendering
                             'query': kpi_info['query'],
                             'description': kpi_info.get('description', ''),
                             'category': kpi_info.get('category', 'General')

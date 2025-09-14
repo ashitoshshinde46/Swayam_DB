@@ -11,7 +11,7 @@ class NLToSQLConverter:
 
         # Configure LLM
         self.llm_config = {
-            "model": "deepseek/deepseek-chat",
+            "model": "deepseek/deepseek-chat-v3.1:free",
             "api_key": openrouter_api_key,
             "base_url": "https://openrouter.ai/api/v1"
         }
@@ -204,3 +204,90 @@ Respond with a formatted report that includes:
         except Exception as e:
             # Return basic formatting if agent fails
             return f"Query Results:\n{json.dumps(results_data, indent=2)}"
+
+    def execute_query_via_mcp(self, sql_query: str):
+        """Execute SQL query using MCP tool calling."""
+        try:
+            # Try to call MCP server tool
+            import subprocess
+            import json
+            import os
+
+            # Prepare the tool call as JSON-RPC
+            tool_call = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "execute_sql_query",
+                    "arguments": {
+                        "query": sql_query
+                    }
+                }
+            }
+
+            # For now, simulate MCP server call by running the server directly
+            # In production, this would connect to a running MCP server
+            try:
+                # Set environment variables for the subprocess
+                env = os.environ.copy()
+                env["OPENROUTER_API_KEY"] = self.api_key
+                db_path = os.getenv("SQLITE_DB_PATH", "../hospital_chain_financials.db")
+                env["SQLITE_DB_PATH"] = db_path
+
+                # Run MCP server as subprocess and send tool call
+                server_path = os.path.join(os.path.dirname(__file__), "server.py")
+                cmd = ["python3", server_path]
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                    cwd=os.path.dirname(server_path)
+                )
+
+                # Send the tool call
+                process.stdin.write(json.dumps(tool_call) + "\n")
+                process.stdin.close()
+
+                # Read response
+                output, error = process.communicate(timeout=30)
+
+                if process.returncode == 0 and output:
+                    try:
+                        # Parse JSON-RPC response
+                        response = json.loads(output.strip())
+                        if "result" in response:
+                            return response["result"]
+                    except:
+                        pass
+
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                pass
+
+            # Fallback to direct execution if MCP server call fails
+            import sqlite3
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+
+            cursor.execute(sql_query)
+            columns = [desc[0] for desc in cursor.description] if cursor.description else []
+            rows = cursor.fetchall()
+
+            conn.close()
+
+            return {
+                'success': True,
+                'columns': columns,
+                'rows': [dict(zip(columns, row)) for row in rows],
+                'row_count': len(rows)
+            }
+
+        except Exception as e:
+            return {
+                'success': False,
+                'error': str(e),
+                'query': sql_query
+            }
