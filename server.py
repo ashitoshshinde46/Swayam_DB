@@ -17,7 +17,7 @@ from sql_executor import SQLExecutor
 from nl_to_sql import NLToSQLConverter
 
 # Environment variables
-DB_PATH = os.getenv("SQLITE_DB_PATH", "../hospital_chain_financials.db")
+DB_PATH = os.getenv("SQLITE_DB_PATH", "data/hospital_chain_financials.db")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 
 if not OPENROUTER_API_KEY:

@@ -206,69 +206,11 @@ Respond with a formatted report that includes:
             return f"Query Results:\n{json.dumps(results_data, indent=2)}"
 
     def execute_query_via_mcp(self, sql_query: str):
-        """Execute SQL query using MCP tool calling."""
+        """Execute SQL query using direct database connection."""
         try:
-            # Try to call MCP server tool
-            import subprocess
-            import json
-            import os
-
-            # Prepare the tool call as JSON-RPC
-            tool_call = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "execute_sql_query",
-                    "arguments": {
-                        "query": sql_query
-                    }
-                }
-            }
-
-            # For now, simulate MCP server call by running the server directly
-            # In production, this would connect to a running MCP server
-            try:
-                # Set environment variables for the subprocess
-                env = os.environ.copy()
-                env["OPENROUTER_API_KEY"] = self.api_key
-                db_path = os.getenv("SQLITE_DB_PATH", "../hospital_chain_financials.db")
-                env["SQLITE_DB_PATH"] = db_path
-
-                # Run MCP server as subprocess and send tool call
-                server_path = os.path.join(os.path.dirname(__file__), "server.py")
-                cmd = ["python3", server_path]
-                process = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    env=env,
-                    cwd=os.path.dirname(server_path)
-                )
-
-                # Send the tool call
-                process.stdin.write(json.dumps(tool_call) + "\n")
-                process.stdin.close()
-
-                # Read response
-                output, error = process.communicate(timeout=30)
-
-                if process.returncode == 0 and output:
-                    try:
-                        # Parse JSON-RPC response
-                        response = json.loads(output.strip())
-                        if "result" in response:
-                            return response["result"]
-                    except:
-                        pass
-
-            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
-                pass
-
-            # Fallback to direct execution if MCP server call fails
+            # Use direct SQL execution instead of MCP subprocess
             import sqlite3
+            db_path = os.getenv("SQLITE_DB_PATH", "data/hospital_chain_financials.db")
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
 

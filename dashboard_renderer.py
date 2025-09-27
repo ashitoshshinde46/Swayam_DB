@@ -86,32 +86,47 @@ class DashboardRenderer:
             </style>
             """, unsafe_allow_html=True)
 
-            # Get the value
-            value_data = kpi_info.get('value', {})
-            if isinstance(value_data, dict) and value_data:
-                # Get the first value from the result
-                first_key = list(value_data.keys())[0]
-                value = value_data[first_key]
+            # Handle different KPI info formats
+            if not isinstance(kpi_info, dict):
+                # If kpi_info is not a dict, show basic info
+                formatted_value = "N/A"
+                description = f"KPI: {kpi_name}"
+            else:
+                # Get the value - try multiple possible formats
+                value_data = None
+                if 'result' in kpi_info and isinstance(kpi_info['result'], dict):
+                    result = kpi_info['result']
+                    if 'rows' in result and result['rows']:
+                        # Use the first row's first value
+                        first_row = result['rows'][0]
+                        if first_row:
+                            first_key = list(first_row.keys())[0]
+                            value_data = first_row[first_key]
+                elif 'value' in kpi_info:
+                    value_data = kpi_info['value']
 
                 # Format the value
-                if isinstance(value, (int, float)):
-                    if value >= 1000000:
-                        formatted_value = f"{value/1000000:.1f}M"
-                    elif value >= 1000:
-                        formatted_value = f"{value/1000:.1f}K"
+                if value_data is not None:
+                    if isinstance(value_data, (int, float)):
+                        if value_data >= 1000000:
+                            formatted_value = f"{value_data/1000000:.1f}M"
+                        elif value_data >= 1000:
+                            formatted_value = f"{value_data/1000:.1f}K"
+                        else:
+                            formatted_value = f"{value_data:,.0f}"
                     else:
-                        formatted_value = f"{value:,.0f}"
+                        formatted_value = str(value_data)
                 else:
-                    formatted_value = str(value)
-            else:
-                formatted_value = "N/A"
+                    formatted_value = "N/A"
+
+                description = kpi_info.get('description', f'KPI: {kpi_name}')
 
             # Render the card
             st.markdown(f"""
             <div class="kpi-card">
                 <div class="kpi-title">{kpi_name.replace('_', ' ').title()}</div>
                 <div class="kpi-value">{formatted_value}</div>
-                <div class="kpi-description">{kpi_info.get('description', '')}</div>
+                <div class="kpi-description">{description}</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -134,7 +149,11 @@ class DashboardRenderer:
         # Group KPIs by category for better organization
         categories = {}
         for kpi_name, kpi_info in valid_kpis.items():
-            category = kpi_info.get('category', 'General')
+            # Handle different kpi_info formats
+            if isinstance(kpi_info, dict):
+                category = kpi_info.get('category', 'General')
+            else:
+                category = 'General'
             if category not in categories:
                 categories[category] = []
             categories[category].append((kpi_name, kpi_info))
@@ -345,7 +364,12 @@ class DashboardRenderer:
         # Create tabs for different categories
         categories = {}
         for kpi_name, kpi_info in kpi_data.items():
-            category = kpi_info.get('category', 'General')
+            # Handle different kpi_info formats
+            if isinstance(kpi_info, dict):
+                category = kpi_info.get('category', 'General')
+            else:
+                category = 'General'
+
             if category not in categories:
                 categories[category] = []
             categories[category].append((kpi_name, kpi_info))
@@ -357,21 +381,29 @@ class DashboardRenderer:
                 with tab:
                     for kpi_name, kpi_info in kpis:
                         with st.expander(f"📊 {kpi_name.replace('_', ' ').title()}"):
-                            if 'error' in kpi_info:
-                                st.error(f"Error: {kpi_info['error']}")
+                            if isinstance(kpi_info, dict):
+                                if 'error' in kpi_info:
+                                    st.error(f"Error: {kpi_info['error']}")
+                                else:
+                                    # Try to get data from result
+                                    result = kpi_info.get('result', {})
+                                    if result and 'rows' in result:
+                                        rows = result['rows']
+                                        if rows:
+                                            df = pd.DataFrame(rows)
+                                            st.dataframe(df, use_container_width=True)
+
+                                    # Show the SQL query
+                                    if 'query' in kpi_info:
+                                        st.code(kpi_info['query'], language='sql')
+
+                                    # Show description
+                                    if 'description' in kpi_info:
+                                        st.info(kpi_info['description'])
                             else:
-                                value_data = kpi_info.get('value', {})
-                                if value_data:
-                                    df = pd.DataFrame([value_data])
-                                    st.dataframe(df, use_container_width=True)
-
-                            # Show the SQL query
-                            if 'query' in kpi_info:
-                                st.code(kpi_info['query'], language='sql')
-
-                            # Show description
-                            if 'description' in kpi_info:
-                                st.info(kpi_info['description'])
+                                # Handle non-dict kpi_info
+                                st.write(f"KPI: {kpi_name}")
+                                st.write(f"Data: {kpi_info}")
 
     def render_dashboard_modification_interface(self):
         """Render interface for modifying dashboard via natural language."""
